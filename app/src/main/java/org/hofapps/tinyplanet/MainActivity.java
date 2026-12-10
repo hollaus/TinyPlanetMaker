@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.app.FragmentManager;
 import android.app.ProgressDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ContentUris;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -23,12 +25,12 @@ import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.support.annotation.NonNull;
 import android.support.design.widget.NavigationView;
 import android.support.design.widget.Snackbar;
 import android.support.v4.app.ActivityCompat;
-import android.support.v4.content.FileProvider;
 import android.support.v4.view.GravityCompat;
 import android.support.v4.widget.DrawerLayout;
 import android.support.v7.app.ActionBarDrawerToggle;
@@ -45,15 +47,18 @@ import com.isseiaoki.simplecropview.CropImageView;
 import org.opencv.android.OpenCVLoader;
 import org.opencv.android.Utils;
 import org.opencv.core.Mat;
+import org.opencv.core.MatOfByte;
 import org.opencv.core.MatOfInt;
 import org.opencv.imgcodecs.Imgcodecs;
 import org.opencv.imgproc.Imgproc;
 
 import java.io.File;
-import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.Locale;
 
 //import org.opencv.highgui.Highgui;
 
@@ -90,14 +95,10 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
 
     static {
 
-        boolean init = OpenCVLoader.initDebug();
-        // It seems like we need this for Android 4:
-        if (!OpenCVLoader.initDebug()) {
-            // Handle initialization error
+        if (!OpenCVLoader.initLocal()) {
             Log.d(CLASS_NAME, "not inited");
         } else {
             System.loadLibrary("wrapper");
-            System.loadLibrary("opencv_java3");
             Log.d(CLASS_NAME, "inited");
         }
 
@@ -172,10 +173,23 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
     }
 
     private void initToolbar() {
-        Toolbar toolbar = findViewById(R.id.toolbar);
+        final Toolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         getSupportActionBar().setHomeButtonEnabled(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            getWindow().setDecorFitsSystemWindows(false);
+            android.view.WindowInsetsController ic = getWindow().getInsetsController();
+            if (ic != null) ic.setSystemBarsAppearance(0, android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
+            mDrawerLayout.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets b = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+                toolbar.setPadding(0, b.top, 0, 0);
+                findViewById(R.id.main_view).setPadding(b.left, 0, b.right, b.bottom);
+                mDrawer.setPadding(b.left, b.top, 0, b.bottom);
+                return insets;
+            });
+        }
     }
 
     private void initDrawer() {
@@ -310,8 +324,11 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
             try {
                 cursor = getContentResolver().query(uri, null, null, null, null);
                 if (cursor != null && cursor.moveToFirst()) {
-                    displayName = cursor.getString(cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME));
+                    int col = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (col >= 0)
+                        displayName = cursor.getString(col);
                 }
+            } catch (Exception ignored) {
             } finally {
                 if (cursor != null)
                     cursor.close();
@@ -446,6 +463,34 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
     }
 
     private void openGallery() {
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Uri latestUri = null;
+            try (Cursor cursor = getContentResolver().query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    new String[]{MediaStore.Images.Media._ID},
+                    MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                    new String[]{"%TinyPlanetMaker%"},
+                    MediaStore.Images.Media._ID + " DESC")) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    latestUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)));
+                }
+            } catch (Exception ignored) {
+            }
+            if (latestUri == null) {
+                showNoFileFoundDialog();
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(latestUri, "image/jpeg")
+                    .setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {
+                startActivity(intent);
+            } catch (ActivityNotFoundException ignored) {
+            }
+            return;
+        }
 
         int currentApiVersion = android.os.Build.VERSION.SDK_INT;
 
@@ -614,7 +659,8 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
 //                    Note this causes the preview to be pixelated:
 //                    intent.setDataAndType(Uri.fromFile(new File(path)), "image/*");
 //                    Not pixelated:
-                    intent.setData(uri);
+                    intent.setDataAndType(uri, "image/jpeg");
+                    intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     startActivity(intent);
 
                 }
@@ -642,7 +688,8 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
     private void requestFileSave() {
 
         // Check Permissions Now
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                ActivityCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             // ask for permission:
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_PERMISSION_WRITE_EXTERNAL_STORAGE);
         }
@@ -668,7 +715,7 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
     private void saveFile() {
 
 
-        Uri uri = getOutputMediaFile();
+        Uri uri = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? Uri.EMPTY : getOutputMediaFile();
 
         if (uri != null) {
 
@@ -869,25 +916,19 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
         @Override
         protected Bitmap[] doInBackground(Uri... params) {
 
-            try {
-
-                AssetFileDescriptor fileDescriptor;
-                fileDescriptor = getContentResolver().openAssetFileDescriptor(params[0], "r");
-                if (fileDescriptor != null) {
-                    final Bitmap bitmap = ImageReader.decodeSampledBitmap(fileDescriptor, MAX_IMG_SIZE, MAX_IMG_SIZE);
-                    final Bitmap cropBitmap = ImageReader.decodeSampledBitmap(fileDescriptor, 500, 500);
-                    Bitmap[] result = {bitmap, cropBitmap};
-
-                    return result;
+            try (AssetFileDescriptor fd1 = getContentResolver().openAssetFileDescriptor(params[0], "r");
+                 AssetFileDescriptor fd2 = getContentResolver().openAssetFileDescriptor(params[0], "r")) {
+                if (fd1 != null && fd2 != null) {
+                    return new Bitmap[]{
+                            ImageReader.decodeSampledBitmap(fd1, MAX_IMG_SIZE, MAX_IMG_SIZE),
+                            ImageReader.decodeSampledBitmap(fd2, 500, 500)
+                    };
                 }
-
-
-            } catch (FileNotFoundException e) {
+            } catch (IOException e) {
                 e.printStackTrace();
-
             }
 
-            return  null;
+            return null;
         }
 
         protected void onPostExecute(final Bitmap[] bitmap) {
@@ -955,18 +996,38 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
 
             Imgproc.cvtColor(planet, planet, Imgproc.COLOR_BGR2RGB);
 
-            final File outFile = new File(uris[0].getPath());
-
             MatOfInt params = new MatOfInt();
             params.fromArray(Imgcodecs.IMWRITE_JPEG_QUALITY, 100);
-            boolean imgSaved = Imgcodecs.imwrite(outFile.toString(), planet, params);
 
-            planet.release();
-
-            if (imgSaved)
-                return outFile.getAbsolutePath();
-            else
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MatOfByte buf = new MatOfByte();
+                boolean imgSaved = Imgcodecs.imencode(".jpg", planet, buf, params);
+                planet.release();
+                byte[] bytes = imgSaved ? buf.toArray() : null;
+                buf.release();
+                if (bytes == null) return "";
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME,
+                        "IMG_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".jpg");
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/TinyPlanetMaker");
+                Uri itemUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (itemUri == null) return "";
+                try (OutputStream out = getContentResolver().openOutputStream(itemUri)) {
+                    if (out != null) {
+                        out.write(bytes);
+                        return itemUri.toString();
+                    }
+                } catch (IOException ignored) {
+                }
+                getContentResolver().delete(itemUri, null, null);
                 return "";
+            }
+
+            final File outFile = new File(uris[0].getPath());
+            boolean imgSaved = Imgcodecs.imwrite(outFile.toString(), planet, params);
+            planet.release();
+            return imgSaved ? outFile.getAbsolutePath() : "";
 
         }
 
@@ -991,12 +1052,12 @@ public class MainActivity extends AppCompatActivity implements PlanetMaker.Plane
                                 @Override
                                 public void onClick(View view) {
 
-                                    Uri path = FileProvider.getUriForFile(getApplicationContext(),
-                                            "org.hofapps.fileprovider", new File(p));
+                                    Uri viewUri = p.startsWith("content://")
+                                            ? Uri.parse(p)
+                                            : Uri.fromFile(new File(p));
                                     Intent intent = new Intent(Intent.ACTION_VIEW);
 //                                    intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-//                                    intent.setDataAndType(path, "image/*");
-                                    intent.setData(path);
+                                    intent.setDataAndType(viewUri, "image/jpeg");
                                     intent.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                                     try {
                                         startActivity(intent);

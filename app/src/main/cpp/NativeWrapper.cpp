@@ -96,7 +96,7 @@ inline void nativeLogPolar(cv::Mat src, cv::Mat dst, float xCenter, float yCente
         }
     }
 
-    cv::remap(src, dst, mapx, mapy, CV_INTER_AREA, cv::BORDER_REPLICATE);
+    cv::remap(src, dst, mapx, mapy, cv::INTER_AREA, cv::BORDER_REPLICATE);
 
 }
 

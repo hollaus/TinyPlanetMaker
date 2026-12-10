@@ -3,8 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/drawer_layout"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:fitsSystemWindows="true">
+    android:layout_height="match_parent">
 
     <!-- The main content view -->
 
@@ -30,8 +29,8 @@
             />
 
         <ImageView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:adjustViewBounds="true"
             android:id="@+id/imageView"
             android:src="@drawable/tiny_planet_gray_600x600"
@@ -64,7 +63,6 @@
         app:menu="@menu/drawer_view"
         app:itemTextColor="@color/mainBGColor"
         app:itemIconTint="@color/mainBGColor"
-        android:fitsSystemWindows="true"
         app:headerLayout="@layout/navigation_view_header"
         />
 
