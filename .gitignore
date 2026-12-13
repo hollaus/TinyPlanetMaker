@@ -307,3 +307,4 @@ attrs.xml
 /import-summary.txt
 /app/src/main/jni/jniLibs/armeabi-v7a/libopencv_java3.so
 /app/src/main/jni/jniLibs/armeabi-v7a/libwrapper.so
+/app/.cxx
